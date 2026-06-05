@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مانیتورینگ گاز</title>
+
+    <style>
+        :root {
+            --bg-primary: #f5f5f5;
+            --bg-secondary: #ffffff;
+            --text-primary: #333333;
+            --text-secondary: #666666;
+            --border-color: #dddddd;
+            --shadow: rgba(0,0,0,0.1);
+            --safe-bg: #d4edda;
+            --safe-text: #155724;
+            --danger-bg: #f8d7da;
+            --danger-text: #721c24;
+        }
+
+        [data-theme="dark"] {
+            --bg-primary: #1a1a1a;
+            --bg-secondary: #2d2d2d;
+            --text-primary: #e0e0e0;
+            --text-secondary: #b0b0b0;
+            --border-color: #404040;
+            --shadow: rgba(0,0,0,0.3);
+            --safe-bg: #1e4620;
+            --safe-text: #90ee90;
+            --danger-bg: #4a1a1a;
+            --danger-text: #ff6b6b;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            direction: rtl;
+            margin: 20px;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            transition: 0.3s;
+        }
+
+        .theme-toggle {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            border: 2px solid var(--border-color);
+            background: var(--bg-secondary);
+            cursor: pointer;
+            font-size: 22px;
+        }
+
+        .login-container {
+            max-width: 400px;
+            margin: 100px auto;
+            background: var(--bg-secondary);
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px var(--shadow);
+        }
+
+        .dashboard {
+            display: none;
+        }
+
+        input, button {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid var(--border-color);
+            border-radius: 5px;
+            background: var(--bg-secondary);
+            color: var(--text-primary);
+        }
+
+        button {
+            background: #007bff;
+            color: white;
+            cursor: pointer;
+        }
+
+        .logout {
+            background: #dc3545;
+            width: auto;
+            padding: 5px 15px;
+        }
+
+        .unit-card {
+            background: var(--bg-secondary);
+            padding: 20px;
+            margin: 10px;
+            border-radius: 10px;
+            box-shadow: 0 0 5px var(--shadow);
+        }
+
+        .gas-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 5px;
+        }
+
+        .gas-safe {
+            background: var(--safe-bg);
+            color: var(--safe-text);
+        }
+
+        .gas-danger {
+            background: var(--danger-bg);
+            color: var(--danger-text);
+        }
+
+        .status {
+            font-weight: bold;
+        }
+
+        .error {
+            color: red;
+            text-align: center;
+            opacity: 0;
+            transition: 0.3s;
+        }
+
+        .error.show {
+            opacity: 1;
+        }
+    </style>
+</head>
+
+<body>
+
+<!-- Theme button -->
+<button class="theme-toggle" onclick="toggleTheme()" id="themeToggle">🌙</button>
+
+<!-- LOGIN -->
+<div id="login" class="login-container">
+    <h2>ورود</h2>
+
+    <input id="username" placeholder="نام کاربری">
+    <input id="password" type="password" placeholder="رمز عبور">
+
+    <button onclick="login()">ورود</button>
+
+    <div id="error" class="error"></div>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashboard" class="dashboard">
+    <h2>سیستم مانیتورینگ گاز</h2>
+
+    <button class="logout" onclick="logout()">خروج</button>
+
+    <div id="gasDisplay"></div>
+</div>
+
+<script>
+let ws;
+let currentRole = null;
+
+/* ================= THEME ================= */
+function toggleTheme() {
+    const html = document.documentElement;
+    const newTheme = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+
+    html.setAttribute('data-theme', newTheme);
+    localStorage.setItem('theme', newTheme);
+
+    document.getElementById('themeToggle').textContent =
+        newTheme === 'dark' ? '☀️' : '🌙';
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+    const saved = localStorage.getItem('theme') || 'light';
+    document.documentElement.setAttribute('data-theme', saved);
+    document.getElementById('themeToggle').textContent =
+        saved === 'dark' ? '☀️' : '🌙';
+});
+
+/* ================= LOGIN ================= */
+function login() {
+    const username = document.getElementById('username').value;
+    const password = document.getElementById('password').value;
+
+    if (!username || !password) {
+        showError("لطفا همه فیلدها را پر کنید");
+        return;
+    }
+
+    ws = new WebSocket("ws://127.0.0.1:8000/ws/gas/");
+
+    ws.onopen = () => {
+        ws.send(JSON.stringify({
+            type: "login",
+            username,
+            password
+        }));
+    };
+
+    ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+
+        if (data.type === "login") {
+            if (data.success) {
+                currentRole = data.role;
+                showDashboard();
+                updateGasDisplay(data.gasStatus);
+            } else {
+                showError(data.message);
+            }
+        }
+
+        if (data.type === "update") {
+            updateGasDisplay(data.gasStatus);
+        }
+    };
+
+    ws.onerror = () => {
+        showError("خطا در اتصال به سرور");
+    };
+}
+
+/* ================= ERROR ================= */
+function showError(msg) {
+    const err = document.getElementById("error");
+    err.textContent = msg;
+    err.classList.add("show");
+
+    setTimeout(() => {
+        err.classList.remove("show");
+    }, 2000);
+}
+
+/* ================= UI ================= */
+function showDashboard() {
+    document.getElementById("login").style.display = "none";
+    document.getElementById("dashboard").style.display = "block";
+}
+
+function logout() {
+    if (ws) ws.close();
+
+    document.getElementById("login").style.display = "block";
+    document.getElementById("dashboard").style.display = "none";
+
+    document.getElementById("username").value = "";
+    document.getElementById("password").value = "";
+}
+
+/* ================= DISPLAY GAS ================= */
+function updateGasDisplay(gasStatus) {
+    const display = document.getElementById("gasDisplay");
+    let html = "";
+
+    for (let unitKey in gasStatus) {
+        const gases = gasStatus[unitKey];
+        const unitNum = unitKey.replace("unit", "");
+
+        html += `
+        <div class="unit-card">
+            <h3>واحد ${unitNum}</h3>
+
+            <div class="gas-item ${gases.MQ2 ? 'gas-danger' : 'gas-safe'}">
+                <span>MQ2</span>
+                <span class="status">${gases.MQ2 ? "خطر!" : "ایمن"}</span>
+            </div>
+
+            <div class="gas-item ${gases.MQ4 ? 'gas-danger' : 'gas-safe'}">
+                <span>MQ4</span>
+                <span class="status">${gases.MQ4 ? "خطر!" : "ایمن"}</span>
+            </div>
+
+            <div class="gas-item ${gases.MQ9 ? 'gas-danger' : 'gas-safe'}">
+                <span>MQ9</span>
+                <span class="status">${gases.MQ9 ? "خطر!" : "ایمن"}</span>
+            </div>
+        </div>
+        `;
+    }
+
+    display.innerHTML = html;
+}
+</script>
+
+</body>
+</html>
